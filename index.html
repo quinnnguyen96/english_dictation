@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f5f8fc">
   <meta name="description" content="Luyện IELTS Listening với giọng Anh-Anh, Anh-Úc, Anh-Mỹ và chép chính tả từng từ.">
   <title>Listen & Type — IELTS Listening Dictation</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script>
     tailwind.config = {
       theme: {
@@ -193,6 +193,7 @@
               <p class="mt-1 text-xs leading-5 text-muted">Được trích tự động từ các câu nổi bật trong đoạn, không phải đánh giá của AI. So sánh từ khóa nên xem là ước lượng, không hiểu được từ đồng nghĩa hay bản dịch.</p>
             <p id="suggested-summary" class="mt-3 text-sm leading-6 text-ink"></p>
             <p id="summary-score-status" class="mt-3 min-h-6 text-sm font-semibold text-muted" role="status" aria-live="polite"></p>
+            <div id="summary-breakdown" class="mt-2 space-y-1"></div>
           </section>
           <div class="mt-5 flex flex-col-reverse justify-between gap-3 sm:flex-row">
             <button id="summary-back-button" type="button" class="min-h-11 rounded-xl border border-line bg-white px-5 text-sm font-bold text-ink transition hover:border-brand hover:text-brand">Quay lại nghe</button>
@@ -846,14 +847,72 @@
         return selected.sort((a, b) => a.index - b.index).map(({ text }) => text).join(" ");
       }
 
-      function scoreSummaryMatch(userSummary, referenceSummary) {
-        const userTerms = getSummaryTerms(userSummary);
-        const referenceTerms = getSummaryTerms(referenceSummary);
-        if (!userTerms.size || !referenceTerms.size) return 0;
-        const overlap = [...userTerms].filter((word) => referenceTerms.has(word)).length;
-        const precision = overlap / userTerms.size;
-        const recall = overlap / referenceTerms.size;
-        return Math.round((2 * precision * recall / (precision + recall)) * 100);
+      function stem(w) {
+        w = normalizeWord(w);
+        if (w.length > 4 && w.endsWith("ies")) return w.slice(0, -3) + "y";
+        if (w.length > 5 && w.endsWith("ing")) w = w.slice(0, -3);
+        else if (w.length > 4 && w.endsWith("ed")) w = w.slice(0, -2);
+        else if (w.length > 3 && w.endsWith("es")) w = w.slice(0, -2);
+        else if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) w = w.slice(0, -1);
+        if (w.length > 3 && /(.)\1$/.test(w)) w = w.slice(0, -1);
+        return w.replace(/e$/, "");
+      }
+
+      function bigramSet(text) {
+        const w = text.toLowerCase().match(/[\p{L}\p{N}']+/gu) || [];
+        return new Set(w.slice(1).map((x, i) => `${w[i]} ${x}`));
+      }
+
+      function evaluateSummary(userSummary) {
+        const letters = userSummary.match(/\p{L}/gu) || [];
+        const viet = (userSummary.match(/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/gi) || []).length;
+        if (letters.length && viet / letters.length > 0.04) return { vietnamese: true };
+        const userStems = new Set([...getSummaryTerms(userSummary)].map(stem));
+        const freq = new Map();
+        const surface = new Map();
+        sentences.forEach(({ text }) => {
+          const seen = new Set();
+          getSummaryTerms(text).forEach((w) => {
+            const st = stem(w);
+            if (!surface.has(st)) surface.set(st, w);
+            seen.add(st);
+          });
+          seen.forEach((st) => freq.set(st, (freq.get(st) || 0) + 1));
+        });
+        const keyStems = [...freq.entries()].filter(([st]) => st.length > 2)
+          .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length).slice(0, 10).map(([st]) => st);
+        const termScore = keyStems.length ? keyStems.filter((st) => userStems.has(st)).length / keyStems.length : 0;
+        const points = splitSentences(suggestedSummary).map((text) => {
+          const st = [...getSummaryTerms(text)].map(stem);
+          return { text, ratio: st.length ? st.filter((x) => userStems.has(x)).length / st.length : 0 };
+        });
+        const pointScore = points.length ? points.reduce((sum, pt) => sum + Math.min(1, pt.ratio / 0.5), 0) / points.length : 0;
+        const wc = (userSummary.match(/[\p{L}\p{N}]+/gu) || []).length;
+        const target = Math.max(15, Math.round(originalPassage.split(/\s+/).length * 0.25));
+        const lengthScore = wc < 8 ? wc / 8 : wc > target * 2.5 ? Math.max(0.5, target * 2.5 / wc) : 1;
+        const ub = bigramSet(userSummary), pb = bigramSet(originalPassage);
+        const copied = wc >= 12 && ub.size > 0 && [...ub].filter((b) => pb.has(b)).length / ub.size > 0.8;
+        let score = Math.round((pointScore * 0.45 + termScore * 0.4 + lengthScore * 0.15) * 100);
+        if (copied) score = Math.min(score, 45);
+        return {
+          score, wc, copied, termScore, pointScore, lengthScore, target,
+          covered: keyStems.filter((st) => userStems.has(st)).map((st) => surface.get(st)),
+          missed: keyStems.filter((st) => !userStems.has(st)).map((st) => surface.get(st)),
+          points
+        };
+      }
+
+      function renderSummaryBreakdown(r) {
+        const box = $("#summary-breakdown");
+        box.replaceChildren();
+        if (!r || r.vietnamese) return;
+        const line = (text, cls) => { const p = document.createElement("p"); p.className = cls; p.textContent = text; box.append(p); };
+        line(`Ý chính: ${Math.round(r.pointScore * 100)}% · Từ khóa: ${Math.round(r.termScore * 100)}% · Độ dài: ${r.wc} từ (gợi ý ~${r.target})`, "text-xs font-bold text-ink");
+        r.points.forEach((pt) => line(`${pt.ratio >= 0.3 ? "✓" : "✗"} ${pt.text}`, `text-xs leading-5 ${pt.ratio >= 0.3 ? "text-emerald-700" : "text-rose-700"}`));
+        if (r.covered.length) line(`Từ khóa đã có: ${r.covered.join(", ")}`, "text-xs leading-5 text-emerald-700");
+        if (r.missed.length) line(`Từ khóa còn thiếu: ${r.missed.join(", ")}`, "text-xs leading-5 text-rose-700");
+        if (r.copied) line("Bài tóm tắt giống nguyên văn đoạn gốc. Hãy diễn đạt lại bằng lời của bạn.", "text-xs font-bold text-amber-700");
+        if (r.wc < 8) line("Tóm tắt còn quá ngắn, hãy viết thêm ý chính.", "text-xs font-bold text-amber-700");
       }
 
       function resetToSetup(message, clearPassage = true) {
@@ -1571,6 +1630,7 @@
         renderLearningStep(1);
         updateOverviewListenUI();
       });
+      $("#summary-answer").addEventListener("input", () => { comprehensionPassed = false; $("#check-summary-button").textContent = "Chấm độ matching"; });
       $("#check-summary-button").addEventListener("click", checkSummary);
       $("#skip-summary-button").addEventListener("click", () => {
         comprehensionPassed = true;
@@ -1640,17 +1700,20 @@
             const definitions = (entry?.meanings || []).flatMap((meaning) =>
               (meaning.definitions || [])
                 .filter((definition) => definition.definition)
-                .slice(0, 2)
+                .slice(0, 3)
                 .map((definition) => ({
                   partOfSpeech: meaning.partOfSpeech || "",
-                  text: definition.definition
+                  text: definition.definition,
+                  example: definition.example || ""
                 }))
-            ).slice(0, 3);
+            ).slice(0, 6);
+            const synonyms = [...new Set((entry?.meanings || []).flatMap((m) => [...(m.synonyms || []), ...(m.definitions || []).flatMap((d) => d.synonyms || [])]))].slice(0, 6);
+            const audio = (entry?.phonetics || []).map((ph) => ph.audio).find(Boolean) || "";
             const pronunciations = [...new Set([
               entry?.phonetic,
               ...(entry?.phonetics || []).map((phonetic) => phonetic.text)
             ].filter(Boolean))];
-            return { partsOfSpeech, pronunciations, definitions };
+            return { partsOfSpeech, pronunciations, definitions, synonyms, audio };
           })().catch((error) => {
             wordMetadataCache.delete(cacheKey);
             throw error;
@@ -1658,6 +1721,52 @@
           wordMetadataCache.set(cacheKey, request);
         }
         return wordMetadataCache.get(cacheKey);
+      }
+
+      const viCache = new Map();
+      function getVietnamese(word) {
+        const key = normalizeWord(word);
+        if (!viCache.has(key)) {
+          viCache.set(key, fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(key)}&langpair=en|vi`)
+            .then((r) => r.ok ? r.json() : null)
+            .then((d) => {
+              const t = d?.responseData?.translatedText;
+              return t && normalizeWord(t) !== key && !/MYMEMORY|QUERY LENGTH/i.test(t) ? t : null;
+            }).catch(() => null));
+        }
+        return viCache.get(key);
+      }
+
+      async function fillWordInfo(box, word, key) {
+        box.className = "mt-1 space-y-1";
+        box.textContent = "Đang tải nghĩa, phiên âm và ví dụ...";
+        const [metadata, vi] = await Promise.all([getWordMetadata(word).catch(() => null), getVietnamese(word)]);
+        if (!selectedVocab.some((item) => normalizeWord(item) === key)) return;
+        box.replaceChildren();
+        const add = (cls, text) => { const p = document.createElement("p"); p.className = cls; p.textContent = text; box.append(p); return p; };
+        if (vi) add("text-sm font-bold text-brand", `Nghĩa tiếng Việt: ${vi} (dịch tự động, chỉ để tham khảo)`);
+        if (!metadata) { if (!vi) add("text-sm text-muted", "Không tìm thấy nghĩa hoặc phiên âm cho từ này."); return; }
+        const head = [];
+        if (metadata.partsOfSpeech.length) head.push(`Từ loại: ${metadata.partsOfSpeech.map(formatPartOfSpeech).join(", ")}`);
+        if (metadata.pronunciations.length) head.push(`IPA: ${metadata.pronunciations.join(", ")}`);
+        if (head.length) add("text-sm text-muted", head.join(" · "));
+        const ctx = new Set([...getSourceContextTerms(word)].map(stem));
+        const scoreOf = (d) => [...getSummaryTerms(`${d.text} ${d.example}`)].filter((t) => ctx.has(stem(t))).length;
+        const ranked = metadata.definitions.map((d, i) => ({ d, i, sc: scoreOf(d) })).sort((a, b) => b.sc - a.sc || a.i - b.i);
+        ranked.slice(0, 4).forEach(({ d, sc }, idx) => {
+          const row = add("text-sm leading-6 text-ink", `${idx === 0 && sc > 0 ? "★ Hợp ngữ cảnh: " : "• "}${d.partOfSpeech ? formatPartOfSpeech(d.partOfSpeech) + ": " : ""}${d.text}`);
+          if (d.example) { const ex = document.createElement("span"); ex.className = "block italic text-muted"; ex.textContent = `Ví dụ: ${d.example}`; row.append(ex); }
+        });
+        if (metadata.synonyms.length) add("text-xs text-muted", `Từ đồng nghĩa: ${metadata.synonyms.join(", ")}`);
+        if (speechAvailable) {
+          const btn = document.createElement("button");
+          btn.type = "button"; btn.className = "text-xs font-bold text-brand underline underline-offset-2"; btn.textContent = "🔊 Nghe phát âm";
+          btn.addEventListener("click", () => {
+            if (metadata.audio) { new Audio(metadata.audio.startsWith("//") ? `https:${metadata.audio}` : metadata.audio).play().catch(() => {}); return; }
+            const u = new SpeechSynthesisUtterance(word); u.lang = "en-GB"; window.speechSynthesis.speak(u);
+          });
+          box.append(btn);
+        }
       }
 
       function formatPartOfSpeech(part) {
@@ -1680,10 +1789,11 @@
         const word = normalizeWord(candidate);
         const base = normalizeWord(target);
         if (word === base) return true;
-        const forms = new Set([`${base}s`, `${base}es`, `${base}ed`, `${base}ing`]);
-        if (base.endsWith("y")) forms.add(`${base.slice(0, -1)}ies`);
+        const last = base.slice(-1);
+        const forms = new Set([`${base}s`, `${base}es`, `${base}ed`, `${base}d`, `${base}ing`, `${base}ly`, `${base}er`, `${base}${last}ed`, `${base}${last}ing`]);
+        if (base.endsWith("y")) ["ies", "ied", "ier", "ily"].forEach((x) => forms.add(base.slice(0, -1) + x));
         if (base.endsWith("e")) forms.add(`${base.slice(0, -1)}ing`);
-        return forms.has(word);
+        return forms.has(word) || (base.length > 3 && word.length > 3 && stem(word) === stem(base));
       }
 
       function getSourceContextTerms(targetWord) {
@@ -1696,7 +1806,7 @@
           : new Set();
       }
 
-      function evaluateVocabularyExample(targetWord, exampleSentence) {
+      function evaluateVocabularyExampleBase(targetWord, exampleSentence) {
         const text = exampleSentence.trim();
         const words = text.match(/[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*/gu) || [];
         const normalizedWords = words.map(normalizeWord);
@@ -1749,6 +1859,43 @@
           contextScore,
           feedback: feedback.join(" ")
         };
+      }
+
+      function evaluateVocabularyExample(targetWord, exampleSentence, metadata) {
+        const result = evaluateVocabularyExampleBase(targetWord, exampleSentence);
+        const text = exampleSentence.trim();
+        const words = (text.match(/[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*/gu) || []);
+        const lower = words.map(normalizeWord);
+        const notes = [];
+        const targetIndex = lower.findIndex((w) => wordMatchesTarget(w, targetWord));
+        const prev = targetIndex > 0 ? lower[targetIndex - 1] : "";
+        const pos = metadata?.partsOfSpeech || [];
+        if (targetIndex >= 0 && pos.length) {
+          const DET = new Set(["a", "an", "the", "my", "your", "his", "her", "our", "their", "this", "that", "these", "those"]);
+          if (pos.every((x) => x === "verb") && DET.has(prev)) { result.grammarScore -= 15; notes.push(`“${targetWord}” thường là động từ, nhưng đang đứng sau “${prev}” như một danh từ.`); }
+          if (pos.every((x) => x === "noun") && prev === "to") { result.grammarScore -= 15; notes.push(`“${targetWord}” thường là danh từ, nhưng đang đứng sau “to” như một động từ.`); }
+        }
+        if (/\bi\b/.test(text.replace(/[^\p{L}\s']/gu, " "))) { result.grammarScore -= 10; notes.push("Đại từ “I” cần viết hoa."); }
+        if (lower.some((w, i) => i > 0 && w === lower[i - 1] && w.length > 1)) { result.grammarScore -= 10; notes.push("Có từ bị lặp liên tiếp."); }
+        if (words.length > 40) notes.push("Câu khá dài, hãy rút gọn để dễ kiểm soát ngữ pháp.");
+        result.grammarScore = Math.max(0, result.grammarScore);
+        const exTerms = new Set([...getSummaryTerms(text)].map(stem));
+        const defTerms = new Set((metadata?.definitions || []).flatMap(({ text: d, example }) => [...getSummaryTerms(`${d} ${example || ""}`)].map(stem)));
+        defTerms.delete(stem(targetWord)); exTerms.delete(stem(targetWord));
+        const defOverlap = [...exTerms].filter((t) => defTerms.has(t)).length;
+        if (targetIndex >= 0 && result.contextScore < 70 && defOverlap > 0) result.contextScore = Math.min(100, 70 + defOverlap * 8);
+        const src = sentences.find((sn) => (sn.text.match(/[\p{L}\p{N}]+/gu) || []).some((w) => wordMatchesTarget(w, targetWord)));
+        let copied = false;
+        if (src) {
+          const a = bigramSet(text), b = bigramSet(src.text);
+          copied = a.size > 1 && [...a].filter((x) => b.has(x)).length / a.size > 0.85;
+          if (copied) notes.push("Câu quá giống câu gốc trong đoạn văn; hãy tự đặt một câu mới với ngữ cảnh khác.");
+        }
+        result.grammarCorrect = result.grammarScore >= 70 && targetIndex >= 0;
+        result.contextCorrect = result.contextScore >= 70 && !copied;
+        const base = result.feedback.replace("Câu có cấu trúc cơ bản hợp lệ và có từ khóa ngữ cảnh phù hợp.", "").trim();
+        result.feedback = [base, ...notes].filter(Boolean).join(" ") || "Câu có cấu trúc cơ bản hợp lệ và dùng từ đúng ngữ cảnh.";
+        return result;
       }
 
       function renderVocabularyTokens() {
@@ -1807,7 +1954,7 @@
           const title = document.createElement("h2");
           title.className = "font-bold text-ink";
           title.textContent = word;
-          const meaning = document.createElement("p");
+          const meaning = document.createElement("div");
           meaning.className = "mt-1 text-sm leading-6 text-muted";
           meaning.textContent = "Đang tải nghĩa và phiên âm...";
           const label = document.createElement("label");
@@ -1833,26 +1980,7 @@
           card.append(title, meaning, label, result);
           list.append(card);
 
-          getWordMetadata(word).then((metadata) => {
-            if (!selectedVocab.some((item) => normalizeWord(item) === key)) return;
-            const details = [];
-            if (metadata.definitions.length) {
-              details.push(`Nghĩa: ${metadata.definitions.map(({ text }) => text).join("; ")}`);
-            }
-            if (metadata.pronunciations.length) {
-              details.push(`IPA: ${metadata.pronunciations.join(", ")}`);
-            }
-            if (metadata.partsOfSpeech.length) {
-              details.push(`Từ loại: ${metadata.partsOfSpeech.map(formatPartOfSpeech).join(", ")}`);
-            }
-            meaning.textContent = details.length
-              ? details.join(" · ")
-              : "Không tìm thấy nghĩa hoặc phiên âm từ điển cho từ này.";
-          }).catch(() => {
-            if (selectedVocab.some((item) => normalizeWord(item) === key)) {
-              meaning.textContent = "Không tải được nghĩa/phiên âm. Câu ví dụ vẫn có thể được kiểm tra.";
-            }
-          });
+          fillWordInfo(meaning, word, key);
         });
         $("#check-vocabulary-button").disabled = selectedVocab.length === 0;
         $("#skip-vocabulary-button").hidden = false;
@@ -1865,25 +1993,31 @@
         }
         $("#summary-evaluation-results").hidden = false;
         const summary = $("#summary-answer").value.trim();
+        const status = $("#summary-score-status");
         if (!summary) {
-          $("#summary-score-status").textContent = "Hãy viết tóm tắt trước khi kiểm tra.";
+          status.textContent = "Hãy viết tóm tắt trước khi kiểm tra.";
           $("#summary-answer").focus();
           return;
         }
-        const score = scoreSummaryMatch(summary, suggestedSummary);
+        const r = evaluateSummary(summary);
+        renderSummaryBreakdown(r);
+        if (r.vietnamese) {
+          status.textContent = "Bài tóm tắt bằng tiếng Việt không thể chấm tự động bằng từ khóa. Hãy viết bằng tiếng Anh để được chấm, hoặc đối chiếu với tóm tắt gợi ý rồi bấm “Đến bước tiếp theo”.";
+          return;
+        }
         const button = $("#check-summary-button");
-        if (score >= 50) {
+        if (r.score >= 50) {
           comprehensionPassed = true;
           button.textContent = "Tiếp tục đến từ vựng →";
-          $("#summary-score-status").textContent = `Matching từ khóa: ${score}%. Điểm được tính cục bộ dựa trên độ trùng từ khóa với tóm tắt gợi ý; đây không phải đánh giá ngữ nghĩa của AI. Bấm “Tiếp tục đến từ vựng” hoặc chỉnh tóm tắt rồi chấm lại.`;
+          status.textContent = `Điểm tóm tắt: ${r.score}/100 · Đạt. Điểm tính cục bộ từ độ phủ ý chính, từ khóa (có nhận dạng biến thể từ) và độ dài; không phải đánh giá ngữ nghĩa của AI.`;
         } else {
           comprehensionPassed = false;
-          button.textContent = "Chấm độ matching";
-          $("#summary-score-status").textContent = `Matching từ khóa: ${score}%, dưới ngưỡng 50%. Hãy xem tóm tắt gợi ý, chỉnh lại ý chính hoặc chọn “Bỏ qua bước này”. Điểm đối chiếu từ khóa có thể không nhận ra từ đồng nghĩa/bản dịch.`;
+          button.textContent = "Chấm lại";
+          status.textContent = `Điểm tóm tắt: ${r.score}/100 · Chưa đạt (cần ≥ 50). Xem các ý còn thiếu bên dưới, chỉnh lại rồi chấm lại, hoặc bỏ qua bước này. Hệ thống chưa nhận ra từ đồng nghĩa.`;
         }
       }
 
-      function checkVocabularyExamples() {
+      async function checkVocabularyExamples() {
         if (!selectedVocab.length) return;
         const missingExample = selectedVocab.find((word) => !(vocabularyExamples.get(normalizeWord(word)) || "").trim());
         if (missingExample) {
@@ -1892,9 +2026,10 @@
         }
         const button = $("#check-vocabulary-button");
         $("#vocabulary-check-status").textContent = "Đã tự chấm trên thiết bị bằng quy tắc ngữ pháp cơ bản và mức độ trùng từ khóa ngữ cảnh (không gọi API). Đây là ước lượng, không thay thế AI hoặc giáo viên.";
-        const results = selectedVocab.map((word) => {
+        const metas = await Promise.all(selectedVocab.map((w) => getWordMetadata(w).catch(() => null)));
+        const results = selectedVocab.map((word, i) => {
           const key = normalizeWord(word);
-          const result = evaluateVocabularyExample(word, vocabularyExamples.get(key));
+          const result = evaluateVocabularyExample(word, vocabularyExamples.get(key), metas[i]);
           result.feedback = `Ngữ pháp ${result.grammarScore}/100 · Ngữ cảnh ${result.contextScore}/100. ${result.feedback}`;
           vocabularyResults.set(key, result);
           if (result.grammarCorrect && result.contextCorrect) {
@@ -1946,6 +2081,7 @@
         $("#hint-metadata").textContent = "Đang tải từ loại và phiên âm...";
         $("#hint-definition").textContent = "Đang tải định nghĩa...";
         $("#hint-panel").hidden = false;
+        getVietnamese(word).then((vi) => { if (vi && request === hintRequest) $("#hint-structure").textContent += ` · Nghĩa: ${vi}`; });
         input.focus();
 
         getWordMetadata(word).then((metadata) => {
