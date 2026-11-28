@@ -110,6 +110,14 @@
           <h1 id="setup-title" class="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">Luyện nghe IELTS, gõ từng từ</h1>
           <p class="mt-3 max-w-2xl text-sm leading-6 text-muted">Dán transcript IELTS Listening hoặc đoạn tiếng Anh bất kỳ. Bạn sẽ nghe toàn đoạn, kiểm tra mức độ hiểu, ôn từ mới rồi mới bắt đầu chép chính tả từng câu.</p>
         </div>
+        <section class="mb-7 rounded-2xl border border-blue-100 bg-blue-50/60 p-4 text-center sm:p-5" aria-labelledby="dictation-resources-title">
+          <h2 id="dictation-resources-title" class="text-sm font-extrabold text-ink sm:text-base">Tổng hợp link lấy tài liệu chép chính tả</h2>
+          <div class="mt-3 grid gap-2 sm:grid-cols-3">
+            <a class="flex min-h-11 items-center justify-center rounded-xl border border-blue-100 bg-white px-3 py-2 text-sm font-bold text-brand transition hover:border-brand hover:bg-blue-50" href="https://www.thefablecottage.com/" target="_blank" rel="noopener noreferrer">The Fable Cottage</a>
+            <a class="flex min-h-11 items-center justify-center rounded-xl border border-blue-100 bg-white px-3 py-2 text-sm font-bold text-brand transition hover:border-brand hover:bg-blue-50" href="https://spotlightenglish.com/" target="_blank" rel="noopener noreferrer">Spotlight English</a>
+            <a class="flex min-h-11 items-center justify-center rounded-xl border border-blue-100 bg-white px-3 py-2 text-sm font-bold text-brand transition hover:border-brand hover:bg-blue-50" href="https://www.ted.com/" target="_blank" rel="noopener noreferrer">TED</a>
+          </div>
+        </section>
         <form id="setup-form">
           <label for="passage" class="mb-2 block text-sm font-bold text-ink">Đoạn văn tiếng Anh</label>
           <textarea id="passage" rows="8" required spellcheck="true" placeholder="Ví dụ: Learning a new language takes time and practice. Listen carefully, then try to write each sentence. Don't worry about making mistakes!" class="w-full resize-y rounded-2xl border border-line bg-slate-50/70 px-4 py-3.5 text-sm leading-7 text-ink placeholder:text-slate-400 focus:border-brand focus:bg-white"></textarea>
@@ -171,8 +179,8 @@
           <div class="mt-5 flex flex-col-reverse justify-between gap-3 sm:flex-row">
             <button id="overview-back-button" type="button" class="min-h-11 rounded-xl border border-line bg-white px-5 text-sm font-bold text-ink transition hover:border-brand hover:text-brand">Nhập đoạn khác</button>
             <div class="flex flex-col gap-3 sm:flex-row">
-              <button id="skip-overview-button" type="button" class="min-h-11 rounded-xl border border-line bg-white px-5 text-sm font-bold text-ink transition hover:border-brand hover:text-brand">Bỏ qua bước này</button>
               <button id="overview-continue-button" type="button" class="min-h-11 rounded-xl bg-brand px-5 text-sm font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50" disabled>Tiếp tục: tóm tắt →</button>
+              <button id="skip-overview-button" type="button" class="min-h-11 rounded-xl border border-line bg-white px-5 text-sm font-bold text-ink transition hover:border-brand hover:text-brand">Đến bước tiếp theo</button>
             </div>
           </div>
         </div>
@@ -189,8 +197,8 @@
           <div class="mt-5 flex flex-col-reverse justify-between gap-3 sm:flex-row">
             <button id="summary-back-button" type="button" class="min-h-11 rounded-xl border border-line bg-white px-5 text-sm font-bold text-ink transition hover:border-brand hover:text-brand">Quay lại nghe</button>
             <div class="flex flex-col gap-3 sm:flex-row">
-              <button id="skip-summary-button" type="button" class="min-h-11 rounded-xl border border-line bg-white px-5 text-sm font-bold text-ink transition hover:border-brand hover:text-brand">Bỏ qua bước này</button>
               <button id="check-summary-button" type="button" class="min-h-11 rounded-xl bg-brand px-5 text-sm font-bold text-white transition hover:bg-blue-700">Chấm độ matching</button>
+              <button id="skip-summary-button" type="button" class="min-h-11 rounded-xl border border-line bg-white px-5 text-sm font-bold text-ink transition hover:border-brand hover:text-brand">Đến bước tiếp theo</button>
             </div>
             <button id="summary-gate-reset-button" type="button" class="min-h-11 rounded-xl bg-rose-600 px-5 text-sm font-bold text-white transition hover:bg-rose-700" hidden>Nhập đoạn văn khác</button>
           </div>
@@ -206,8 +214,8 @@
           <div class="mt-5 flex flex-col-reverse justify-between gap-3 sm:flex-row">
             <button id="vocabulary-back-button" type="button" class="min-h-11 rounded-xl border border-line bg-white px-5 text-sm font-bold text-ink transition hover:border-brand hover:text-brand">Quay lại tóm tắt</button>
             <div class="flex flex-col gap-3 sm:flex-row">
-              <button id="skip-vocabulary-button" type="button" class="min-h-11 rounded-xl border border-line bg-white px-5 text-sm font-bold text-ink transition hover:border-brand hover:text-brand">Bỏ qua bước này</button>
               <button id="check-vocabulary-button" type="button" class="min-h-11 rounded-xl bg-brand px-5 text-sm font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">Kiểm tra câu ví dụ</button>
+              <button id="skip-vocabulary-button" type="button" class="min-h-11 rounded-xl border border-line bg-white px-5 text-sm font-bold text-ink transition hover:border-brand hover:text-brand">Đến bước tiếp theo</button>
             </div>
           </div>
         </div>
@@ -375,12 +383,6 @@
 
     <footer class="pt-8 text-center text-xs text-slate-400">
       <p>Học từng từ, làm chủ cả câu.</p>
-      <nav class="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-2" aria-label="Tổng hợp link lấy tài liệu chép chính tả">
-        <span class="font-semibold">Tổng hợp link lấy tài liệu chép chính tả:</span>
-        <a class="font-semibold text-brand underline underline-offset-2 hover:text-blue-700" href="https://www.thefablecottage.com/" target="_blank" rel="noopener noreferrer">The Fable Cottage</a>
-        <a class="font-semibold text-brand underline underline-offset-2 hover:text-blue-700" href="https://spotlightenglish.com/" target="_blank" rel="noopener noreferrer">Spotlight English</a>
-        <a class="font-semibold text-brand underline underline-offset-2 hover:text-blue-700" href="https://www.ted.com/" target="_blank" rel="noopener noreferrer">TED</a>
-      </nav>
     </footer>
   </div>
 
