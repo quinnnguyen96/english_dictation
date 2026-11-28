@@ -402,6 +402,8 @@
       const voiceSelect = $("#voice-select");
       const speechAvailable = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
       const speakerLabel = $("#current-speaker");
+      let activeVocabularyPronunciation = null;
+      let activeVocabularyAudio = null;
       const voiceProfiles = [
         { code: "en-GB", pattern: /^en[-_]gb$/i, label: "🇬🇧 UK English (IELTS Standard)", preferred: /google uk english/i, familiar: /\b(daniel|serena)\b/i },
         { code: "en-AU", pattern: /^en[-_]au$/i, label: "🇦🇺 Australian English", preferred: /\bkaren\b/i, familiar: /\blee\b/i },
@@ -443,6 +445,7 @@
       let voiceSelectionTouched = false;
       let hintRequest = 0;
       const wordMetadataCache = new Map();
+      let vocabularySpeechRun = 0;
       let vocabularyItems = [];
       let previewRequest = 0;
       let hintedWords = new Map();
@@ -1739,13 +1742,24 @@
 
       async function fillWordInfo(box, word, key) {
         box.className = "mt-1 space-y-1";
-        box.textContent = "Đang tải nghĩa, phiên âm và ví dụ...";
+        box.replaceChildren();
+        const information = document.createElement("div");
+        information.className = "space-y-1";
+        const loading = document.createElement("p");
+        loading.className = "text-sm text-muted";
+        loading.textContent = "Đang tải nghĩa, phiên âm và ví dụ...";
+        information.append(loading);
+        box.append(information);
+        const updateAudioSource = appendVocabularyPronunciation(box, word, "");
         const [metadata, vi] = await Promise.all([getWordMetadata(word).catch(() => null), getVietnamese(word)]);
         if (!selectedVocab.some((item) => normalizeWord(item) === key)) return;
-        box.replaceChildren();
-        const add = (cls, text) => { const p = document.createElement("p"); p.className = cls; p.textContent = text; box.append(p); return p; };
+        information.replaceChildren();
+        const add = (cls, text) => { const p = document.createElement("p"); p.className = cls; p.textContent = text; information.append(p); return p; };
         if (vi) add("text-sm font-bold text-brand", `Nghĩa tiếng Việt: ${vi} (dịch tự động, chỉ để tham khảo)`);
-        if (!metadata) { if (!vi) add("text-sm text-muted", "Không tìm thấy nghĩa hoặc phiên âm cho từ này."); return; }
+        if (!metadata) {
+          if (!vi) add("text-sm text-muted", "Không tìm thấy nghĩa hoặc phiên âm cho từ này.");
+          return;
+        }
         const head = [];
         if (metadata.partsOfSpeech.length) head.push(`Từ loại: ${metadata.partsOfSpeech.map(formatPartOfSpeech).join(", ")}`);
         if (metadata.pronunciations.length) head.push(`IPA: ${metadata.pronunciations.join(", ")}`);
@@ -1758,14 +1772,104 @@
           if (d.example) { const ex = document.createElement("span"); ex.className = "block italic text-muted"; ex.textContent = `Ví dụ: ${d.example}`; row.append(ex); }
         });
         if (metadata.synonyms.length) add("text-xs text-muted", `Từ đồng nghĩa: ${metadata.synonyms.join(", ")}`);
-        if (speechAvailable) {
-          const btn = document.createElement("button");
-          btn.type = "button"; btn.className = "text-xs font-bold text-brand underline underline-offset-2"; btn.textContent = "🔊 Nghe phát âm";
-          btn.addEventListener("click", () => {
-            if (metadata.audio) { new Audio(metadata.audio.startsWith("//") ? `https:${metadata.audio}` : metadata.audio).play().catch(() => {}); return; }
-            const u = new SpeechSynthesisUtterance(word); u.lang = "en-GB"; window.speechSynthesis.speak(u);
+        updateAudioSource(metadata.audio);
+      }
+
+      function appendVocabularyPronunciation(box, word, audioUrl) {
+        const pronunciation = document.createElement("div");
+        pronunciation.className = "mt-2 flex flex-wrap items-center gap-2";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "text-xs font-bold text-brand underline underline-offset-2 disabled:cursor-not-allowed disabled:opacity-50";
+        btn.textContent = "🔊 Nghe phát âm";
+        const status = document.createElement("span");
+        status.className = "text-xs text-muted";
+        status.setAttribute("role", "status");
+        status.setAttribute("aria-live", "polite");
+        btn.disabled = !speechAvailable && !audioUrl;
+        if (btn.disabled) status.textContent = "Không có TTS hoặc audio cho từ này trên thiết bị.";
+        btn.addEventListener("click", () => playVocabularyPronunciation(word, audioUrl, btn, status));
+        pronunciation.append(btn, status);
+        box.append(pronunciation);
+        return (nextAudioUrl) => {
+          audioUrl = nextAudioUrl;
+          btn.disabled = !speechAvailable && !audioUrl;
+          if (!btn.disabled && status.textContent === "Không có TTS hoặc audio cho từ này trên thiết bị.") {
+            status.textContent = "";
+          }
+        };
+      }
+
+      function playVocabularyPronunciation(word, audioUrl, button, status) {
+        const run = ++vocabularySpeechRun;
+        if (activeVocabularyAudio) {
+          activeVocabularyAudio.pause();
+          activeVocabularyAudio = null;
+        }
+        if (activeVocabularyPronunciation && activeVocabularyPronunciation.button !== button) {
+          activeVocabularyPronunciation.button.disabled = false;
+          activeVocabularyPronunciation.button.textContent = "🔊 Nghe phát âm";
+          activeVocabularyPronunciation.status.textContent = "Đã dừng để phát từ khác.";
+        }
+        activeVocabularyPronunciation = { button, status };
+        button.disabled = true;
+        button.textContent = "Đang phát…";
+        status.textContent = "Đang khởi chạy giọng đọc trên thiết bị.";
+
+        const finish = (message) => {
+          if (run !== vocabularySpeechRun) return;
+          button.disabled = false;
+          button.textContent = "🔊 Nghe phát âm";
+          status.textContent = message;
+          activeVocabularyPronunciation = null;
+          activeVocabularyAudio = null;
+        };
+        const playDictionaryAudio = () => {
+          if (!audioUrl) {
+            finish("Không phát được giọng đọc. Hãy kiểm tra giọng đọc của trình duyệt.");
+            return;
+          }
+          const src = audioUrl.startsWith("//") ? `https:${audioUrl}` : audioUrl;
+          const audio = new Audio(src);
+          activeVocabularyAudio = audio;
+          audio.addEventListener("ended", () => {
+            finish("Đã phát xong audio từ điển.");
+          }, { once: true });
+          audio.addEventListener("error", () => {
+            finish("Không tải được audio từ điển. Hãy thử lại hoặc kiểm tra kết nối mạng.");
+          }, { once: true });
+          audio.play().catch(() => {
+            finish("Trình duyệt chặn hoặc không tải được audio từ điển.");
           });
-          box.append(btn);
+        };
+
+        if (!speechAvailable) {
+          playDictionaryAudio();
+          return;
+        }
+
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(word);
+        const voice = getSelectedVoice();
+        utterance.lang = voice?.lang || "en-GB";
+        utterance.rate = 0.9;
+        if (voice) utterance.voice = voice;
+        utterance.onstart = () => {
+          if (run === vocabularySpeechRun) status.textContent = `Đang đọc “${word}” bằng giọng ${voice?.name || utterance.lang}…`;
+        };
+        utterance.onend = () => {
+          finish("Đã phát xong bằng giọng đọc của trình duyệt.");
+        };
+        utterance.onerror = (event) => {
+          if (run !== vocabularySpeechRun || event.error === "canceled" || event.error === "interrupted") return;
+          status.textContent = "Giọng đọc của trình duyệt không khả dụng; đang thử audio từ điển…";
+          playDictionaryAudio();
+        };
+        try {
+          window.speechSynthesis.speak(utterance);
+        } catch (_error) {
+          status.textContent = "Không khởi chạy được giọng đọc; đang thử audio từ điển…";
+          playDictionaryAudio();
         }
       }
 
@@ -1898,6 +2002,53 @@
         return result;
       }
 
+      function createVocabularySuggestions(word, sentence, metadata, result) {
+        const suggestions = [];
+        const tokens = sentence.match(/[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*/gu) || [];
+        const containsTarget = tokens.some((token) => wordMatchesTarget(token, word));
+        if (!containsTarget) {
+          suggestions.push(`Thử dùng “${word}” hoặc dạng chia phù hợp trong chính câu của bạn.`);
+        }
+        if (result.grammarScore < 70) {
+          suggestions.push("Đọc lại câu và kiểm tra xem đã có chủ ngữ, động từ chính, chữ hoa đầu câu và dấu câu cuối câu chưa.");
+        }
+
+        const parts = new Set((metadata?.partsOfSpeech || []).map((part) => part.toLowerCase()));
+        if (parts.has("verb")) {
+          suggestions.push(`Gợi ý cấu trúc: [Chủ ngữ] + [chia động từ “${word}” theo thì] + [bổ ngữ].`);
+        } else if (parts.has("noun")) {
+          suggestions.push(`Gợi ý cấu trúc: [A/An/The hoặc tính từ sở hữu] + [${word}] + [động từ/cụm bổ nghĩa]. Kiểm tra danh từ này đếm được hay không.`);
+        } else if (parts.has("adjective")) {
+          suggestions.push(`Gợi ý cấu trúc: [Chủ ngữ] + [be/seem/feel] + “${word}” + [thông tin bổ sung].`);
+        } else if (parts.has("adverb")) {
+          suggestions.push(`Gợi ý cấu trúc: [Chủ ngữ] + [động từ] + “${word}” + [thông tin bổ sung].`);
+        } else {
+          suggestions.push(`Thử đặt “${word}” trong một câu ngắn có chủ ngữ và động từ, rồi thêm chi tiết cho thấy nghĩa bạn muốn dùng.`);
+        }
+
+        const contextTerms = new Set([...getSourceContextTerms(word)].map(stem));
+        const examples = (metadata?.definitions || [])
+          .filter((definition) => definition.example)
+          .map((definition) => ({
+            example: definition.example,
+            overlap: [...getSummaryTerms(`${definition.text} ${definition.example}`)]
+              .map(stem)
+              .filter((term) => contextTerms.has(term)).length
+          }))
+          .sort((a, b) => b.overlap - a.overlap);
+        const referenceExample = examples[0]?.example;
+        if (referenceExample) {
+          suggestions.push(`Ví dụ từ điển để tham khảo cách dùng: “${referenceExample}”`);
+        } else {
+          const definition = metadata?.definitions?.[0]?.text;
+          if (definition) suggestions.push(`Khi sửa câu, đối chiếu nghĩa này để chọn đúng cách dùng: ${definition}`);
+        }
+        if (result.contextScore < 70) {
+          suggestions.push("Công cụ chưa xác minh được ngữ nghĩa một cách chắc chắn; hãy so sánh câu với nghĩa và ví dụ từ điển phía trên.");
+        }
+        return suggestions;
+      }
+
       function renderVocabularyTokens() {
         const container = $("#passage-word-tokens");
         container.replaceChildren();
@@ -1970,14 +2121,33 @@
             vocabularyPassed.delete(key);
             vocabularyResults.delete(key);
             result.textContent = "";
+            suggestions.hidden = true;
+            suggestions.replaceChildren();
             $("#vocabulary-check-status").textContent = "";
           });
           label.append(example);
           const result = document.createElement("p");
           result.className = "mt-2 min-h-5 text-sm font-semibold text-muted";
-          result.textContent = vocabularyResults.get(key)?.feedback
+          const savedResult = vocabularyResults.get(key);
+          result.textContent = savedResult?.feedback
             || (vocabularyPassed.has(key) ? "✓ Câu ví dụ đạt yêu cầu." : "");
-          card.append(title, meaning, label, result);
+          const suggestions = document.createElement("section");
+          suggestions.className = "mt-3 rounded-xl border border-blue-100 bg-blue-50/60 p-3";
+          suggestions.hidden = !savedResult?.suggestions?.length;
+          if (savedResult?.suggestions?.length) {
+            const heading = document.createElement("h3");
+            heading.className = "text-sm font-bold text-ink";
+            heading.textContent = "Gợi ý cải thiện và cách dùng";
+            const suggestionList = document.createElement("ul");
+            suggestionList.className = "mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-muted";
+            savedResult.suggestions.forEach((suggestion) => {
+              const item = document.createElement("li");
+              item.textContent = suggestion;
+              suggestionList.append(item);
+            });
+            suggestions.append(heading, suggestionList);
+          }
+          card.append(title, meaning, label, result, suggestions);
           list.append(card);
 
           fillWordInfo(meaning, word, key);
@@ -2029,8 +2199,10 @@
         const metas = await Promise.all(selectedVocab.map((w) => getWordMetadata(w).catch(() => null)));
         const results = selectedVocab.map((word, i) => {
           const key = normalizeWord(word);
-          const result = evaluateVocabularyExample(word, vocabularyExamples.get(key), metas[i]);
+          const sentence = vocabularyExamples.get(key);
+          const result = evaluateVocabularyExample(word, sentence, metas[i]);
           result.feedback = `Ngữ pháp ${result.grammarScore}/100 · Ngữ cảnh ${result.contextScore}/100. ${result.feedback}`;
+          result.suggestions = createVocabularySuggestions(word, sentence, metas[i], result);
           vocabularyResults.set(key, result);
           if (result.grammarCorrect && result.contextCorrect) {
             vocabularyPassed.add(key);
