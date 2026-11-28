@@ -217,7 +217,7 @@
         <div class="mb-6">
           <p class="mb-2 text-xs font-bold uppercase tracking-[.16em] text-brand">Preview vocab</p>
           <h1 id="preview-title" class="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">Từ vựng trong đoạn văn</h1>
-          <p class="mt-2 text-sm leading-6 text-muted">Danh sách từ duy nhất được chia theo cấp độ CEFR ước lượng. Từ loại và IPA lấy từ Free Dictionary API; dùng liên kết Cambridge hoặc Google để tra nghĩa.</p>
+          <p class="mt-2 text-sm leading-6 text-muted">Xem trước từ vựng duy nhất trước khi nghe. Từ được chia thành ba cột Beginner, Intermediate và Advanced theo CEFR ước lượng; từ loại và IPA lấy từ Free Dictionary API.</p>
         </div>
         <p id="preview-status" class="mb-4 text-sm text-muted" role="status" aria-live="polite"></p>
         <div id="vocabulary-list" class="grid max-h-[60vh] grid-cols-1 items-start gap-3 overflow-y-auto pr-1 md:grid-cols-3"></div>
@@ -227,7 +227,7 @@
         </section>
         <div class="mt-6 flex flex-col-reverse justify-between gap-3 sm:flex-row">
           <button id="preview-back-button" type="button" class="min-h-11 rounded-xl border border-line bg-white px-5 text-sm font-bold text-ink transition hover:border-brand hover:text-brand">Quay lại chỉnh sửa</button>
-          <button id="start-practice-button" type="button" class="min-h-11 rounded-xl bg-brand px-5 text-sm font-bold text-white transition hover:bg-blue-700">Bắt đầu luyện tập →</button>
+          <button id="start-practice-button" type="button" class="min-h-11 rounded-xl bg-brand px-5 text-sm font-bold text-white transition hover:bg-blue-700">Tiếp tục: nghe tổng quan →</button>
         </div>
       </section>
 
@@ -711,9 +711,15 @@
         $("#summary-gate-reset-button").hidden = true;
         $("#check-summary-button").disabled = false;
         $("#check-summary-button").textContent = "Kiểm tra tóm tắt";
-        setView("learning");
-        renderLearningStep(1);
-        playOverview();
+        renderVocabularyPreview();
+        setView("preview");
+        const request = ++previewRequest;
+        $("#preview-status").textContent = `Đang tải từ loại và IPA cho ${vocabularyItems.length} từ...`;
+        loadMetadataForItems(vocabularyItems, (completed, total) => {
+          if (request === previewRequest) {
+            $("#preview-status").textContent = `Đã tra ${completed} / ${total} từ.`;
+          }
+        });
       }
 
       function setView(view) {
@@ -743,6 +749,17 @@
         $("#overview-listen-count").textContent = `Lượt nghe: ${overviewListenCount}/${MAX_OVERVIEW_LISTENS}`;
         $("#overview-replay-button").disabled = overviewListenCount >= MAX_OVERVIEW_LISTENS;
         $("#overview-continue-button").disabled = !overviewCompleted;
+      }
+
+      function startLearningFlow() {
+        overviewListenCount = 0;
+        overviewCompleted = false;
+        step = 1;
+        $("#overview-playback-status").textContent = "Sẵn sàng nghe đoạn văn.";
+        updateOverviewListenUI();
+        setView("learning");
+        renderLearningStep(1);
+        playOverview();
       }
 
       function playOverview() {
@@ -1530,7 +1547,7 @@
         setView("setup");
         passageInput.focus();
       });
-      $("#start-practice-button").addEventListener("click", startPractice);
+      $("#start-practice-button").addEventListener("click", startLearningFlow);
       $("#overview-replay-button").addEventListener("click", playOverview);
       $("#overview-continue-button").addEventListener("click", () => {
         if (!overviewCompleted) return;
