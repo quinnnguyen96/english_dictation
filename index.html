@@ -481,8 +481,12 @@
 
       function splitSentences(text) {
         return (text.match(/[^.!?]+[.!?]+(?:["'”’)\]]*)|[^.!?]+$/g) || [])
-          .map((sentence) => sentence.trim())
+          .map((sentence) => sentence.replace(/\s+/gu, " ").trim())
           .filter(Boolean);
+      }
+
+      function normalizePassageWhitespace(text) {
+        return text.replace(/\s+/gu, " ").trim();
       }
 
       function parsePassage(text, mode) {
@@ -699,8 +703,11 @@
 
       function startPreview() {
         passageMode = document.querySelector('input[name="passage-mode"]:checked').value;
-        originalPassage = passageInput.value.trim();
-        sentences = parsePassage(passageInput.value, passageMode);
+        const enteredPassage = passageInput.value.trim();
+        originalPassage = normalizePassageWhitespace(enteredPassage);
+        sentences = parsePassage(enteredPassage, passageMode)
+          .map((sentence) => ({ ...sentence, text: normalizePassageWhitespace(sentence.text) }))
+          .filter((sentence) => sentence.text);
         if (!sentences.length) {
           $("#setup-error").textContent = "Vui lòng nhập ít nhất một câu tiếng Anh có nội dung.";
           passageInput.focus();
