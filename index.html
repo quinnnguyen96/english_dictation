@@ -48,6 +48,7 @@
     .word-slots { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: center; gap: .75rem .6rem; }
     .word-slot { display: inline-flex; align-items: flex-end; gap: .2rem; }
     .word-hyphen { padding: 0 .05rem .67rem; color: #52647e; font-size: 1.1rem; font-weight: 600; }
+    .word-special-character { padding: 0 .02rem .67rem; color: #52647e; font-size: 1.1rem; font-weight: 700; }
     .word-input {
       width: var(--slot-width);
       min-width: 5ch;
@@ -82,7 +83,7 @@
     @media (max-width: 480px) {
       .word-slots { gap: .65rem .35rem; }
       .word-input { height: 2.9rem; min-width: 5ch; padding-inline: .25rem; font-size: .96rem; }
-      .word-punctuation, .word-hyphen { padding-bottom: .56rem; font-size: 1rem; }
+      .word-punctuation, .word-hyphen, .word-special-character { padding-bottom: .56rem; font-size: 1rem; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
@@ -558,6 +559,23 @@
         const parts = word.split(/(-+)/).filter(Boolean);
         const words = parts.filter((part) => !/^-+$/.test(part) && normalizeWord(part));
         return { prefix, suffix, parts, words };
+      }
+
+      function splitWordAroundSpecialCharacters(word) {
+        const fragments = [];
+        const wordPattern = /[\p{L}\p{N}]+/gu;
+        let lastIndex = 0;
+        for (const match of word.matchAll(wordPattern)) {
+          if (match.index > lastIndex) {
+            fragments.push({ type: "special", value: word.slice(lastIndex, match.index) });
+          }
+          fragments.push({ type: "input", value: match[0] });
+          lastIndex = match.index + match[0].length;
+        }
+        if (lastIndex < word.length) {
+          fragments.push({ type: "special", value: word.slice(lastIndex) });
+        }
+        return fragments;
       }
 
       function countWords(sentence) {
@@ -1248,31 +1266,45 @@
 
             const slot = document.createElement("span");
             slot.className = "word-slot";
-            const input = document.createElement("input");
-            input.type = "text";
-            input.autocomplete = "off";
-            input.autocapitalize = "off";
-            input.spellcheck = false;
-            input.className = "word-input";
-            input.dataset.index = String(wordIndex);
-            input.dataset.word = part;
-            input.style.setProperty("--slot-width", `${Math.min(part.length + 5, 17)}ch`);
-            input.setAttribute("aria-label", `Từ ${wordIndex + 1} trong ${sentenceTokens.length}`);
-            input.setAttribute("aria-describedby", "keyboard-help");
-            input.addEventListener("keydown", handleWordKeydown);
-            input.addEventListener("focus", () => {
-              const focusedIndex = Number(input.dataset.index);
-              if (input.readOnly) {
-                focusNextAvailableWord(focusedIndex);
+            slot.dataset.wordIndex = String(wordIndex);
+            slot.dataset.word = part;
+            splitWordAroundSpecialCharacters(part).forEach((fragment, fragmentIndex) => {
+              if (fragment.type === "special") {
+                const special = document.createElement("span");
+                special.className = "word-special-character";
+                special.textContent = fragment.value;
+                special.setAttribute("aria-label", `Ký tự đặc biệt ${fragment.value}`);
+                slot.append(special);
                 return;
               }
-              currentWord = focusedIndex;
+
+              const input = document.createElement("input");
+              input.type = "text";
+              input.autocomplete = "off";
+              input.autocapitalize = "off";
+              input.spellcheck = false;
+              input.className = "word-input";
+              input.dataset.index = String(wordIndex);
+              input.dataset.word = part;
+              input.dataset.fragment = fragment.value;
+              input.style.setProperty("--slot-width", `${Math.min(fragment.value.length + 4, 17)}ch`);
+              input.setAttribute("aria-label", `Phần ${fragmentIndex + 1} của từ ${wordIndex + 1} trong ${sentenceTokens.length}`);
+              input.setAttribute("aria-describedby", "keyboard-help");
+              input.addEventListener("keydown", handleWordKeydown);
+              input.addEventListener("focus", () => {
+                const focusedIndex = Number(input.dataset.index);
+                if (input.readOnly) {
+                  focusNextAvailableWord(focusedIndex);
+                  return;
+                }
+                currentWord = focusedIndex;
+              });
+              input.addEventListener("input", () => {
+                input.classList.remove("is-wrong", "shake");
+                $("#word-status").textContent = "";
+              });
+              slot.append(input);
             });
-            input.addEventListener("input", () => {
-              input.classList.remove("is-wrong", "shake");
-              $("#word-status").textContent = "";
-            });
-            slot.append(input);
             group.append(slot);
             wordIndex++;
           });
@@ -1309,11 +1341,11 @@
       }
 
       function focusNextAvailableWord(afterIndex) {
-        const inputs = [...slotsContainer.querySelectorAll(".word-input")];
-        for (let offset = 1; offset <= inputs.length; offset++) {
-          const nextIndex = (afterIndex + offset) % inputs.length;
-          if (!inputs[nextIndex].readOnly) {
-            inputs[nextIndex].focus();
+        const words = [...slotsContainer.querySelectorAll(".word-slot[data-word-index]")];
+        for (let offset = 1; offset <= words.length; offset++) {
+          const nextIndex = (afterIndex + offset) % words.length;
+          if (!words[nextIndex].classList.contains("is-correct")) {
+            words[nextIndex].querySelector(".word-input")?.focus();
             return;
           }
         }
@@ -1340,17 +1372,23 @@
       function checkWord(input) {
         const index = Number(input.dataset.index);
         if (input.readOnly || sentenceFinished) return;
-        const expected = input.dataset.word;
-        if (!normalizeWord(input.value) || normalizeWord(input.value) !== normalizeWord(expected)) {
+        const wordSlot = input.closest(".word-slot");
+        const expected = wordSlot.dataset.word;
+        const actual = [...wordSlot.childNodes].map((node) =>
+          node instanceof HTMLInputElement ? node.value : node.textContent
+        ).join("");
+        if (!normalizeWord(actual) || normalizeWord(actual) !== normalizeWord(expected)) {
           markWrong(input);
           return;
         }
 
-        input.value = expected;
-        input.readOnly = true;
-        input.classList.remove("is-wrong", "shake");
-        input.classList.add("is-correct");
-        const completedWords = slotsContainer.querySelectorAll(".word-input:read-only").length;
+        wordSlot.querySelectorAll(".word-input").forEach((partInput) => {
+          partInput.readOnly = true;
+          partInput.classList.remove("is-wrong", "shake");
+          partInput.classList.add("is-correct");
+        });
+        wordSlot.classList.add("is-correct");
+        const completedWords = slotsContainer.querySelectorAll(".word-slot.is-correct").length;
         if (completedWords < sentenceTokens.length) {
           $("#word-status").textContent = `${completedWords} / ${sentenceTokens.length} từ đã đúng`;
           focusNextAvailableWord(index);
@@ -1362,7 +1400,18 @@
 
       function handleWordKeydown(event) {
         const input = event.currentTarget;
-        if (event.key === "Enter" || event.key === " " || (event.key === "Tab" && !event.shiftKey)) {
+        if (event.key === "Tab" && !event.shiftKey) {
+          event.preventDefault();
+          const parts = [...input.closest(".word-slot").querySelectorAll(".word-input")];
+          const nextPart = parts[parts.indexOf(input) + 1];
+          if (nextPart && !nextPart.readOnly) {
+            nextPart.focus();
+            return;
+          }
+          checkWord(input);
+          return;
+        }
+        if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           checkWord(input);
         }
